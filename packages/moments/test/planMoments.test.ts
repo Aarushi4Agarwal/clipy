@@ -308,6 +308,43 @@ describe("long captures", () => {
   });
 });
 
+describe("long transcript segments", () => {
+  /** The flare sample with one transcript segment, and the transcript the model is sent for it. */
+  async function sentTranscript(text: string) {
+    const { baseUrl, seen } = await fakeProvider({ moments: [] });
+    const input: LocalMomentInput = { ...payload(), transcript: [{ startMs: 0, endMs: fixture.durationMs, text }] };
+    const before = structuredClone(input);
+    const { plan } = await planMoments(input, { provider: { baseUrl, model: "test/model" } });
+    expect(input).toEqual(before);
+    expect(v2(plan).find((m) => m.source === "flare")).toBeDefined();
+    const messages = seen.body?.messages as { role: string; content: string }[];
+    return JSON.parse(messages[1].content).transcript as LocalMomentInput["transcript"];
+  }
+
+  it("plans a take whose segment passes the planner's limit, clipping the text", async () => {
+    // A provider without segment times answers with one segment for the whole piece.
+    expect(await sentTranscript("word ".repeat(2400))).toEqual([
+      { startMs: 0, endMs: fixture.durationMs, text: "word ".repeat(2000) },
+    ]);
+  });
+
+  it("leaves text at the limit alone", async () => {
+    const text = "a".repeat(10_000);
+    expect((await sentTranscript(text))[0].text).toBe(text);
+  });
+
+  it("does not cut a character in half", async () => {
+    // The emoji is two UTF-16 units, at 9,999 and 10,000.
+    expect((await sentTranscript("a".repeat(9_999) + "😀b"))[0].text).toBe("a".repeat(9_999));
+    expect((await sentTranscript("a".repeat(9_998) + "😀b"))[0].text).toBe("a".repeat(9_998) + "😀");
+  });
+
+  it("still rejects a transcript that is not valid", async () => {
+    const bad = [null, { startMs: 0, endMs: 1 }] as unknown as LocalMomentInput["transcript"];
+    await expect(planMoments({ ...payload(), transcript: bad })).rejects.toMatchObject({ name: "ZodError" });
+  });
+});
+
 /** Each key press and click with its release (the next one of the same key or button), in order. */
 function pressesWithReleases<E extends { kind: string; key_code?: number | null; button?: number | null }>(events: readonly E[]): Array<[E, E]> {
   const open = new Map<string, E[]>();

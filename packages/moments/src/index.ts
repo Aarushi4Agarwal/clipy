@@ -170,12 +170,33 @@ export function boundInteractions<T>(events: readonly T[], limit = MAX_PLANNER_I
   return events.filter((_e, i) => keep.has(i));
 }
 
+/** The planner's limit on one transcript segment's text, in UTF-16 units. */
+const MAX_SEGMENT_TEXT = 10_000;
+
+/** The first `max` UTF-16 units of `text`, never ending on half a surrogate pair. */
+function clipText(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/**
+ * Segments with text clipped to the planner's limit, as the desktop app does:
+ * a provider without segment times answers with one segment per piece, which
+ * can pass it. Anything malformed is left for validation to reject.
+ */
+function boundTranscript(segments: LocalMomentInput["transcript"]): LocalMomentInput["transcript"] {
+  return segments.map((s) =>
+    typeof s?.text === "string" && s.text.length > MAX_SEGMENT_TEXT ? { ...s, text: clipText(s.text, MAX_SEGMENT_TEXT) } : s,
+  );
+}
+
 export async function planMoments(input: LocalMomentInput, options: PlanOptions = {}): Promise<PlanResult> {
-  const raw = input as { interactions?: unknown };
-  const bounded =
-    Array.isArray(raw.interactions) && raw.interactions.length > MAX_PLANNER_INTERACTIONS
-      ? { ...input, interactions: boundInteractions(input.interactions) }
-      : input;
+  const raw = input as { interactions?: unknown; transcript?: unknown };
+  const bounded = {
+    ...input,
+    ...(Array.isArray(raw.interactions) ? { interactions: boundInteractions(input.interactions) } : {}),
+    ...(Array.isArray(raw.transcript) ? { transcript: boundTranscript(input.transcript) } : {}),
+  };
   const parsed = localMomentInput.parse(bounded);
   const provider = options.provider ?? null;
   const signal = options.signal ?? new AbortController().signal;
